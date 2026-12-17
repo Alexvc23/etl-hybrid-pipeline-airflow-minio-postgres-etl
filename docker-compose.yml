@@ -17,6 +17,7 @@ x-airflow-common: &airflow-common # Common configuration for Airflow services
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
     AIRFLOW_CONN_MINIO_S3: aws://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@?endpoint_url=http%3A%2F%2Fminio%3A9000
     AIRFLOW_CONN_POSTGRES_WAREHOUSE: postgresql://${WAREHOUSE_USER}:${WAREHOUSE_PASSWORD}@postgres:5432/${WAREHOUSE_DB} # Connection string for the PostgreSQL warehouse
+    PYTHONPATH: /opt/airflow # Add the Airflow directory to the Python path so Python can find the Airflow modules
   volumes:
     # Bind mount the local directories to the container
     - ./dags:/opt/airflow/dags
@@ -40,6 +41,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
+      # Explicit named volume declaration, clearer and standard practice
       - postgres-data:/var/lib/postgresql/data # Named docker volume: This keeps databases and tables across container retarts or recreation
       # Mounts the init-db.sql file as a read-only volume, posgres automatically executes it on startup because is inside the folder /docker-entrypoint-init..
       - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro  

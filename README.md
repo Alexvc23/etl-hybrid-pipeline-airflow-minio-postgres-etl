@@ -1,6 +1,47 @@
-# Airflow + MinIO + PostgreSQL End-to-End ETL Pipeline
+# ETL(hybrid) End-to-End Pipeline Airflow + MinIO + PostgreSQL  
 
 A reproducible, containerized Data Engineering pipeline built with **Apache Airflow 3 (TaskFlow API)**, **MinIO (S3-compatible Object Storage)**, and **PostgreSQL**. The project demonstrates modern decoupled storage/compute architecture, Hive-partitioned **Parquet** staging, idempotent **`UPSERT`** warehouse loading, and historical **backfill** execution.
+
+---
+### Diagram 1: ETL vs. ELT (Where does the cleaning happen?)
+
+The only real difference between **ETL** and **ELT** is **when you unpack and fix the messy data**: *before* it enters Postgres, or *after*.
+
+```mermaid
+flowchart TB
+    subgraph ETL["ETL — Clean BEFORE storing"]
+        direction LR
+        E1["<b>API</b><br/>Messy JSON"] -- "1. Extract" --> E2["<b>Python</b><br/>2. Transform<br/>(unpack & fix types)"] -- "3. Load" --> E3["<b>Postgres</b><br/>Neat table only<br/>(original JSON discarded)"]
+    end
+
+    subgraph ELT["ELT — Store FIRST, clean INSIDE"]
+        direction LR
+        L1["<b>API</b><br/>Messy JSON"] -- "1. Extract" --> L2["<b>Postgres (Raw)</b><br/>2. Load as-is<br/>(exact JSON text)"] -- "3. Transform (SQL)" --> L3["<b>Postgres (Clean)</b><br/>Neat table<br/>(original JSON kept)"]
+    end
+
+```
+
+* **In ETL:** Python acts like a chef who washes, chops, and cooks everything *before* putting it in the fridge (Postgres). Postgres stays clean and only stores finished meals—but if you ever realize you chopped something wrong, the original raw ingredients are gone unless you call the API again.
+* **In ELT:** Python is just a delivery driver who dumps the untouched grocery bags straight into the fridge (Postgres). Later, SQL inside Postgres does all the unpacking and chopping. If you change your mind about how a column should look, you just re-run the SQL—no need to call the API again.
+
+---
+
+### Diagram 2: The Hybrid Way (Our current project)
+
+This pipeline borrows the best trick from each side: Python still does the cleaning before Postgres (like **ETL**), but we also keep a permanent daily file saved in MinIO (like **ELT / a Data Lake**).
+
+```mermaid
+flowchart LR
+    A["<b>API</b><br/>Messy JSON"] -- "1. Grab" --> B["<b>Airflow (Python)</b><br/>Unpack, fix types &<br/>pack as Parquet"]
+    B -- "2. Save backup" --> C["<b>MinIO (Data Lake)</b><br/>Permanent daily file<br/>(dt=YYYY-MM-DD)"]
+    C -- "3. Load & update" --> D["<b>Postgres (Warehouse)</b><br/>Final neat table<br/>(UPSERT)"]
+
+```
+
+* **The ETL part:** Python still unpacks the JSON and fixes data types *before* anything hits Postgres, so Postgres stays fast and never has to chew through messy text.
+* **The ELT-like safety net:** Saving that compressed Parquet file in MinIO gives you a permanent checkpoint for every day (`dt=YYYY-MM-DD`). If Postgres ever gets wiped or needs a reload, you rebuild it straight from MinIO without hitting the API again.
+
+Put in one line: if we removed MinIO, Diagram 2 would be classic **ETL**; if Python stopped unpacking the JSON and let Postgres SQL do all the fixing, it would be classic **ELT**.
 
 ---
 

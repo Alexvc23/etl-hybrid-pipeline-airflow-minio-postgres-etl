@@ -1,12 +1,14 @@
-x-airflow-common: &airflow-common
+# ETL(hybrid) End-to-End Pipeline Airflow + MinIO + PostgreSQL
+
+x-airflow-common: &airflow-common # Common configuration for Airflow services
   build:
     context: ./docker
     dockerfile: Dockerfile
   env_file:
     - .env
-  environment: &airflow-common-env
+  environment: &airflow-common-env # Common environment variables for Airflow services
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB} # Connection string for the PostgreSQL database
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW__CORE__FERNET_KEY}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW__API_AUTH__JWT_SECRET}
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
@@ -14,11 +16,13 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__LOAD_EXAMPLES: "False"
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
     AIRFLOW_CONN_MINIO_S3: aws://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@?endpoint_url=http%3A%2F%2Fminio%3A9000
-    AIRFLOW_CONN_POSTGRES_WAREHOUSE: postgresql://${WAREHOUSE_USER}:${WAREHOUSE_PASSWORD}@postgres:5432/${WAREHOUSE_DB}
+    AIRFLOW_CONN_POSTGRES_WAREHOUSE: postgresql://${WAREHOUSE_USER}:${WAREHOUSE_PASSWORD}@postgres:5432/${WAREHOUSE_DB} # Connection string for the PostgreSQL warehouse
   volumes:
+    # Bind mount the local directories to the container
     - ./dags:/opt/airflow/dags
     - ./include:/opt/airflow/include
     - ./sql:/opt/airflow/sql
+    # named volumes: These keep data across container retarts or recreation
     - airflow-logs:/opt/airflow/logs
   depends_on:
     postgres:
@@ -36,8 +40,9 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+      - postgres-data:/var/lib/postgresql/data # Named docker volume: This keeps databases and tables across container retarts or recreation
+      # Mounts the init-db.sql file as a read-only volume, posgres automatically executes it on startup because is inside the folder /docker-entrypoint-init..
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro  
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -46,22 +51,22 @@ services:
 
   minio:
     image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    command: server /data --console-address ":9001" # Start the MinIO server with a web console on port 9001
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9000:9000" # Map the MinIO server port to the host (server is the main service)
+      - "9001:9001" # Map the MinIO web console port to the host (console is a web interface)
     volumes:
-      - minio-data:/data
+      - minio-data:/data #* named docker volume: This keeps data across container retarts or recreation
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  minio-init:
+  minio-init: #! ephemeral service only for initialization purposes
     image: minio/mc:latest
     depends_on:
       minio:
@@ -73,13 +78,17 @@ services:
       exit 0;
       "
 
+  #! initialize the airflow metadata database. 
+  #* dependency of airflow-apiserver
   airflow-init:
-    <<: *airflow-common
+    <<: *airflow-common # Inherit the common configuration
     command: db migrate
+    # makes sure runs only once independently of failed or successful execution
     restart: "no"
 
+  #! This service is responsible for providing the Airflow API
   airflow-apiserver:
-    <<: *airflow-common
+    <<: *airflow-common # Inherit the common configuration
     command: api-server
     ports:
       - "8080:8080"
@@ -87,18 +96,20 @@ services:
       airflow-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"] # Check if the Airflow API is available
       interval: 10s
       timeout: 5s
       retries: 5
 
+  # ! This service is responsible for scheduling and executing Airflow DAGs
   airflow-scheduler:
-    <<: *airflow-common
+    <<: *airflow-common # Inherit the common configuration
     command: scheduler
     depends_on:
       airflow-apiserver:
         condition: service_healthy
 
+  #! This service is responsible for processing Airflow DAGs
   airflow-dag-processor:
     <<: *airflow-common
     command: dag-processor
@@ -106,6 +117,8 @@ services:
       airflow-apiserver:
         condition: service_healthy
 
+#! Explicit named volumed declaration, clearer and standard practice 
+#* (this distinguishes named volumes from bind mounts)
 volumes:
   postgres-data:
   minio-data:

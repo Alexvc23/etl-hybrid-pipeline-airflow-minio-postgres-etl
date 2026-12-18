@@ -1,4 +1,6 @@
-CREATE TABLE IF NOT EXISTS weather_hourly (
+CREATE SCHEMA IF NOT EXISTS raw;
+
+CREATE TABLE IF NOT EXISTS raw.weather_hourly (
     record_id VARCHAR(128) PRIMARY KEY,
     city VARCHAR(64) NOT NULL,
     observation_time TIMESTAMPTZ NOT NULL,
@@ -11,4 +13,4 @@ CREATE TABLE IF NOT EXISTS weather_hourly (
 );
 
 CREATE INDEX IF NOT EXISTS idx_weather_hourly_partition_date
-    ON weather_hourly (partition_date);
+    ON raw.weather_hourly (partition_date);
